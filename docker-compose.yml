@@ -1,0 +1,90 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  db:
+    image: postgres:14-alpine
+    container_name: chaos_db
+    environment:
+      POSTGRES_USER: chaos_user
+      POSTGRES_PASSWORD: chaos_password
+      POSTGRES_DB: chaos_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chaos_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - chaos_network
+
+  # Redis Cache (Opcional)
+  redis:
+    image: redis:7-alpine
+    container_name: chaos_redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - chaos_network
+
+  # CHAOS Application
+  app:
+    build: .
+    container_name: chaos_app
+    environment:
+      FLASK_ENV: production
+      DATABASE_URL: postgresql://chaos_user:chaos_password@db:5432/chaos_db
+      SECRET_KEY: change-me-in-production-123456789
+      PORT: 8080
+      HOST: 0.0.0.0
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./logs:/app/logs
+      - ./uploads:/app/uploads
+      - ./downloads:/app/downloads
+      - ./binaries:/app/binaries
+      - ./recordings:/app/recordings
+    networks:
+      - chaos_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Nginx Reverse Proxy (Opcional)
+  nginx:
+    image: nginx:alpine
+    container_name: chaos_nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./static:/app/static:ro
+    depends_on:
+      - app
+    networks:
+      - chaos_network
+
+volumes:
+  postgres_data:
+
+networks:
+  chaos_network:
+    driver: bridge
